@@ -1,25 +1,35 @@
 from environment import MuseumEnvironment
+from thief import Thief
 
-# Create a 3x3 museum
+# Create museum
 museum = MuseumEnvironment(rows=3, cols=3)
 
-# Visualize the original museum
-museum.visualize()
+# Initialize heist
+museum.reset()
 
-# Add a wall between rooms 1 and 4
-museum.add_wall(1, 4)
+# Create thief
+thief = Thief(museum, beta=2.0)
 
-# Visualize the modified museum
-museum.visualize()
+thief.reset()
 
-# Initialize a new heist
-start, target = museum.reset()
+print("Starting room:", thief.start_room)
+print("Painting room:", thief.target_room)
 
-print("Starting room:", start)
-print("Painting room:", target)
+print("\nStarting heist...\n")
 
-# Monitor room 4
-museum.monitor_room(4)
+while not thief.escaped:
 
-print("Current round:", museum.current_round)
-print("Camera history:", museum.last_monitored)
+    # Move thief
+    thief.move()
+
+    print(
+        "Round:", museum.current_round,
+        "| Position:", thief.position,
+        "| Target:", thief.target_room,
+        "| Painting stolen:", thief.painting_stolen
+    )
+
+    # Advance time
+    museum.current_round += 1
+
+print("\nHeist completed!")

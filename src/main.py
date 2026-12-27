@@ -1,33 +1,31 @@
 from environment import MuseumEnvironment
+from thief import Thief
 from agent import SurveillanceAgent
+from training import train_agent
 
-# Create museum
+# Create the museum
 museum = MuseumEnvironment(rows=3, cols=3)
-museum.reset()
 
-# Get available rooms
+# Create the thief
+thief = Thief(museum, beta=1.0)
+
+# Create the surveillance agent
 rooms = list(museum.graph.nodes)
 
-# Create surveillance agent
 agent = SurveillanceAgent(
-    rooms=rooms,
+    rooms,
     temperature=1.0
 )
 
-# Simulate 10 surveillance rounds
-for round_number in range(10):
+# Train the agent
+results = train_agent(
+    museum,
+    thief,
+    agent,
+    episodes=3000,
+    learning_rate=0.01,
+    gamma=1.0
+)
 
-    # Agent selects a room
-    selected_room = agent.select_action()
-
-    # Museum records the monitored room
-    museum.monitor_room(selected_room)
-
-    print(
-        f"Round {round_number + 1}: "
-        f"Monitoring room {selected_room}"
-    )
-
-print("\nCamera history:")
-print(museum.last_monitored)
+# Display the learned policy
 agent.visualize_policy(rows=3, cols=3)

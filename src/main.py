@@ -4,7 +4,11 @@ from agent import SurveillanceAgent
 from training import train_agent, evaluate_agent
 from training import plot_training_progress
 
-museum = MuseumEnvironment(rows=3, cols=3)
+
+rows = 10
+cols = 10
+
+museum = MuseumEnvironment(rows, cols)
 thief = Thief(museum, beta=1.0)
 
 rooms = list(museum.graph.nodes)
@@ -43,7 +47,7 @@ trained_results = evaluate_agent(
 )
 
 # 4. Visualize the learned policy
-trained_agent.visualize_policy(rows=3, cols=3)
+trained_agent.visualize_policy(rows, cols)
 
 # 5. Plot the training progress
 plot_training_progress(training_rewards)

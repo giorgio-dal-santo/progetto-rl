@@ -97,7 +97,8 @@ def evaluate_agent(
     thief,
     agent,
     episodes=500,
-    max_steps=200
+    max_steps=200,
+    verbose=True
 ):
     caught = 0
     escaped = 0
@@ -134,17 +135,18 @@ def evaluate_agent(
         "average_reward": total_reward / episodes
     }
 
-    print("\nEvaluation results")
-    print("------------------")
-    print(f"Episodes:       {episodes}")
-    print(f"Caught:         {caught}")
-    print(f"Escaped:        {escaped}")
-    print(f"Timeouts:       {timeouts}")
-    print(f"Catch rate:     {results['catch_rate']:.2%}")
-    print(f"Escape rate:    {results['escape_rate']:.2%}")
-    print(f"Timeout rate:   {results['timeout_rate']:.2%}")
-    print(f"Average steps:  {results['average_steps']:.2f}")
-    print(f"Average reward: {results['average_reward']:.3f}")
+    if verbose:
+        print("\nEvaluation results")
+        print("------------------")
+        print(f"Episodes:       {episodes}")
+        print(f"Caught:         {caught}")
+        print(f"Escaped:        {escaped}")
+        print(f"Timeouts:       {timeouts}")
+        print(f"Catch rate:     {results['catch_rate']:.2%}")
+        print(f"Escape rate:    {results['escape_rate']:.2%}")
+        print(f"Timeout rate:   {results['timeout_rate']:.2%}")
+        print(f"Average steps:  {results['average_steps']:.2f}")
+        print(f"Average reward: {results['average_reward']:.3f}")
 
     return results
 

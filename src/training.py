@@ -63,46 +63,44 @@ def train_agent(
     env,
     thief,
     agent,
-    episodes=3000,
-    learning_rate=0.01,
-    gamma=1.0
+    episodes=100,
+    batch_size=20,
+    learning_rate=0.01
 ):
+
     results = []
 
     for episode in range(episodes):
 
-        # Run one complete heist
-        trajectory, reward, outcome = run_episode(
-            env, thief, agent
-        )
+        batch = []
 
-        # Calculate the return for every action
-        returns = calculate_returns(
-            trajectory,
-            reward,
-            gamma
-        )
+        # Collect episodes using the current policy
+        for _ in range(batch_size):
 
-        # Update the Softmax policy
-        agent.update_policy(
-            trajectory,
-            returns,
+            trajectory, reward, outcome = run_episode(
+                env, thief, agent
+            )
+
+            batch.append((trajectory, reward))
+            results.append(reward)
+
+        # Update policy after collecting the batch
+        agent.update_batch(
+            batch,
             learning_rate
         )
 
-        results.append(reward)
+        if (episode + 1) % 10 == 0:
 
-        # Display progress every 100 episodes
-        if (episode + 1) % 100 == 0:
-            recent_rewards = results[-100:]
-            catch_rate = sum(
-                1 for r in recent_rewards if r > 0
-            ) / 100
+            recent_rewards = results[-batch_size * 10:]
+
+            catch_rate = np.mean(
+                [r > 0 for r in recent_rewards]
+            )
 
             print(
-                f"Episode {episode + 1}/{episodes} | "
-                f"Catch rate: {catch_rate:.2%} | "
-                f"Average reward: {np.mean(recent_rewards):.3f}"
+                f"Training batch {episode + 1} | "
+                f"Catch rate: {catch_rate:.2%}"
             )
 
     return results

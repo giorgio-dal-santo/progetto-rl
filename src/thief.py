@@ -80,13 +80,13 @@ class Thief:
 
             self.target_room = self.start_room
 
-            print("Painting stolen! Returning to entrance.")
+            # print("Painting stolen! Returning to entrance.")
 
         else:
 
             self.escaped = True
 
-            print("Thief escaped successfully!")
+            # print("Thief escaped successfully!")
 
     def move(self):
 

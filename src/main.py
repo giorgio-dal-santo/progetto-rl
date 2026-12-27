@@ -22,9 +22,9 @@ results = train_agent(
     museum,
     thief,
     agent,
-    episodes=3000,
-    learning_rate=0.01,
-    gamma=1.0
+    episodes=100,
+    batch_size=20,
+    learning_rate=0.01
 )
 
 # Display the learned policy

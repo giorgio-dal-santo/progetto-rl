@@ -56,6 +56,32 @@ class SurveillanceAgent:
 
         self.theta += learning_rate * gradient
     
+    
+    def update_batch(self, batch, learning_rate):
+
+        batch_gradient = np.zeros_like(self.theta)
+
+        for trajectory, episode_reward in batch:
+
+            episode_gradient = np.zeros_like(self.theta)
+
+            for action_index, probabilities in trajectory:
+
+                one_hot = np.zeros(len(self.rooms))
+                one_hot[action_index] = 1
+
+                episode_gradient += (
+                    one_hot - probabilities
+                ) / self.temperature
+
+            batch_gradient += episode_gradient * episode_reward
+
+        # Average the gradients
+        batch_gradient /= len(batch)
+        
+        # Gradient ascent
+        self.theta += learning_rate * batch_gradient
+    
     def visualize_policy(self, rows, cols):
 
         import matplotlib.pyplot as plt

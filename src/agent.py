@@ -1,0 +1,84 @@
+import numpy as np
+
+
+class SurveillanceAgent:
+
+    def __init__(self, rooms, temperature=1.0):
+
+        self.rooms = list(rooms)
+
+        if temperature <= 0:
+            raise ValueError("Temperature must be positive")
+
+        self.temperature = temperature
+
+        # One parameter per room
+        self.theta = np.zeros(len(self.rooms))
+
+    def get_probabilities(self):
+
+        # Apply temperature
+        z = self.theta / self.temperature
+
+        # Numerical stability
+        z = z - np.max(z)
+
+        # Calculate Softmax
+        exp_z = np.exp(z)
+
+        probabilities = exp_z / np.sum(exp_z)
+
+        return probabilities
+
+    def select_action(self):
+
+        probabilities = self.get_probabilities()
+
+        action_index = np.random.choice(
+            len(self.rooms),
+            p=probabilities
+        )
+
+        selected_room = self.rooms[action_index]
+
+        return selected_room
+    
+    def visualize_policy(self, rows, cols):
+
+        import matplotlib.pyplot as plt
+        import numpy as np
+
+        probabilities = self.get_probabilities()
+
+        # Convert probabilities into museum grid
+        heatmap = np.array(probabilities).reshape(rows, cols)
+
+        plt.figure(figsize=(7, 6))
+
+        plt.imshow(
+            heatmap,
+            cmap="YlOrRd",
+            interpolation="nearest"
+        )
+
+        plt.colorbar(label="Selection Probability")
+
+        plt.title("Surveillance Policy")
+
+        for r in range(rows):
+            for c in range(cols):
+
+                room = r * cols + c
+
+                plt.text(
+                    c, r,
+                    f"Room {room}\n{heatmap[r, c]:.2%}",
+                    ha="center",
+                    va="center",
+                    color="black"
+                )
+
+        plt.show()
+
+        
+        

@@ -1,35 +1,33 @@
 from environment import MuseumEnvironment
-from thief import Thief
+from agent import SurveillanceAgent
 
 # Create museum
 museum = MuseumEnvironment(rows=3, cols=3)
-
-# Initialize heist
 museum.reset()
 
-# Create thief
-thief = Thief(museum, beta=2.0)
+# Get available rooms
+rooms = list(museum.graph.nodes)
 
-thief.reset()
+# Create surveillance agent
+agent = SurveillanceAgent(
+    rooms=rooms,
+    temperature=1.0
+)
 
-print("Starting room:", thief.start_room)
-print("Painting room:", thief.target_room)
+# Simulate 10 surveillance rounds
+for round_number in range(10):
 
-print("\nStarting heist...\n")
+    # Agent selects a room
+    selected_room = agent.select_action()
 
-while not thief.escaped:
-
-    # Move thief
-    thief.move()
+    # Museum records the monitored room
+    museum.monitor_room(selected_room)
 
     print(
-        "Round:", museum.current_round,
-        "| Position:", thief.position,
-        "| Target:", thief.target_room,
-        "| Painting stolen:", thief.painting_stolen
+        f"Round {round_number + 1}: "
+        f"Monitoring room {selected_room}"
     )
 
-    # Advance time
-    museum.current_round += 1
-
-print("\nHeist completed!")
+print("\nCamera history:")
+print(museum.last_monitored)
+agent.visualize_policy(rows=3, cols=3)

@@ -1,5 +1,4 @@
-from experiments import print_factorial_summary, run_factorial_experiment, save_results_csv
-
+from experiments import print_factorial_summary, run_factorial_experiment, save_results_csv, plot_factorial_heatmaps
 
 def main():
     results = run_factorial_experiment(
@@ -11,7 +10,8 @@ def main():
         evaluation_episodes=500,
     )
     print_factorial_summary(results)
-    save_results_csv(results, "factorial_experiment_results.csv")
+    save_results_csv(results, "factorial_experiment_results_2.csv")
+    plot_factorial_heatmaps("factorial_experiment_results_2.csv")
     return results
 
 

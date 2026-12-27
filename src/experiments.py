@@ -1,7 +1,9 @@
 import csv
 from itertools import product
-
 import numpy as np
+import pandas as pd
+import matplotlib.pyplot as plt
+import seaborn as sns
 
 from agent import SurveillanceAgent
 from baselines import UniformSurveillance
@@ -13,14 +15,14 @@ from training import evaluate_agent, train_agent
 def create_open_museum(rows=3, cols=3):
     return MuseumEnvironment(rows=rows, cols=cols)
 
-
+# only for 3x3 museum
 def create_walled_museum(rows=3, cols=3):
     museum = MuseumEnvironment(rows=rows, cols=cols)
     for edge in ((1, 4), (4, 7), (3, 4)):
         museum.add_wall(*edge)
     return museum
 
-
+# only for 3x3 museum
 def create_bottleneck_museum(rows=3, cols=3):
     museum = MuseumEnvironment(rows=rows, cols=cols)
     # Keep a connected, narrow route through the center of the grid.
@@ -32,7 +34,6 @@ def create_bottleneck_museum(rows=3, cols=3):
         if (u, v) not in allowed_edges and (v, u) not in allowed_edges:
             museum.add_wall(u, v)
     return museum
-
 
 def default_topologies():
     """Return fresh environments so experiment conditions never share state."""
@@ -130,15 +131,32 @@ def run_factorial_experiment(
             seed_runs.append(run)
 
         metric_names = seed_runs[0]["metrics"].keys()
-        mean_metrics = {
-            name: float(np.mean([run["metrics"][name] for run in seed_runs]))
-            for name in metric_names
-        }
+        mean_metrics = {}
+        std_metrics = {}
+
+        for name in metric_names:
+
+            values = [
+                run["metrics"][name]
+                for run in seed_runs
+            ]
+
+            mean_metrics[name] = float(np.mean(values))
+
+            std_metrics[name] = float(
+                np.std(values, ddof=1)
+            ) if len(values) > 1 else 0.0
+            
         mean_probabilities = {
             room: float(np.mean([run["probabilities"][room] for run in seed_runs]))
             for room in seed_runs[0]["probabilities"]
         }
-        summary = {"metrics": mean_metrics, "probabilities": mean_probabilities, "runs": seed_runs}
+        summary = {
+            "metrics": mean_metrics,
+            "std_metrics": std_metrics,
+            "probabilities": mean_probabilities,
+            "runs": seed_runs
+        }
         if include_uniform_baseline:
             baseline_names = seed_runs[0]["uniform_metrics"].keys()
             summary["uniform_metrics"] = {
@@ -184,8 +202,11 @@ def save_results_csv(results, filename):
             "temperature": tau,
             "prudence": beta,
             "catch_rate": metrics.get("catch_rate"),
+            "catch_rate_std": summary["std_metrics"]["catch_rate"],            
             "escape_rate": metrics.get("escape_rate"),
+            "escape_rate_std": summary["std_metrics"]["escape_rate"],
             "timeout_rate": metrics.get("timeout_rate"),
+            "timeout_rate_std": summary["std_metrics"]["timeout_rate"],
             "average_steps": metrics.get("average_steps"),
             "uniform_catch_rate": uniform_metrics.get("catch_rate"),
             "uniform_escape_rate": uniform_metrics.get("escape_rate"),
@@ -200,3 +221,44 @@ def save_results_csv(results, filename):
         writer.writerows(rows)
 
     print(f"Results saved to {filename}")
+    
+def plot_factorial_heatmaps(filename):
+
+    df = pd.read_csv(filename)
+    df.columns = df.columns.str.strip()
+
+    topologies = df["topology"].unique()
+
+    fig, axes = plt.subplots(
+        1, len(topologies),
+        figsize=(16, 5)
+    )
+
+    for ax, topology in zip(axes, topologies):
+
+        subset = df[df["topology"] == topology]
+
+        pivot = subset.pivot(
+            index="prudence",
+            columns="temperature",
+            values="catch_rate"
+        )
+
+        sns.heatmap(
+            pivot,
+            annot=True,
+            fmt=".2f",
+            cmap="viridis",
+            vmin=0,
+            vmax=1,
+            ax=ax
+        )
+
+        ax.set_title(topology.capitalize())
+        ax.set_xlabel("Temperature")
+        ax.set_ylabel("Thief prudence")
+
+    plt.suptitle("Catch Rate: Temperature × Prudence × Topology")
+    plt.tight_layout()
+    plt.savefig("factorial_heatmaps.png", dpi=150)
+    plt.show()

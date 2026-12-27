@@ -188,6 +188,143 @@ def print_factorial_summary(results):
             f"{metrics['timeout_rate']:>7.1%}  {baseline:>12.1%}"
         )
 
+
+def _train_and_evaluate_setting(
+    museum_factory,
+    temperature,
+    beta,
+    training_batches,
+    batch_size,
+    learning_rate,
+    seeds,
+    evaluation_episodes,
+    max_steps,
+):
+    runs = []
+    for seed in seeds:
+        np.random.seed(seed)
+        museum = museum_factory()
+        rooms = list(museum.graph.nodes)
+        agent = SurveillanceAgent(rooms, temperature=temperature)
+        thief = Thief(museum, beta=beta)
+        train_agent(
+            museum,
+            thief,
+            agent,
+            episodes=training_batches,
+            batch_size=batch_size,
+            learning_rate=learning_rate,
+        )
+        np.random.seed(seed + 1_000_000)
+        metrics = evaluate_agent(
+            museum,
+            thief,
+            agent,
+            episodes=evaluation_episodes,
+            max_steps=max_steps,
+            verbose=False,
+        )
+        runs.append({"seed": seed, "metrics": metrics,
+                     "probabilities": dict(zip(rooms, agent.get_probabilities().tolist()))})
+
+    metrics = runs[0]["metrics"].keys()
+    summary = {
+        name: float(np.mean([run["metrics"][name] for run in runs]))
+        for name in metrics
+    }
+    summary["catch_rate_std"] = float(
+        np.std([run["metrics"]["catch_rate"] for run in runs])
+    )
+    summary["runs"] = runs
+    return summary
+
+
+def run_training_stability_experiment(
+    training_batches=(500, 1000, 2000, 5000),
+    learning_rates=(0.001, 0.005, 0.01, 0.05),
+    seeds=range(5),
+    temperature=1.0,
+    beta=1.0,
+    museum_factory=create_open_museum,
+    batch_size=20,
+    evaluation_episodes=500,
+    max_steps=200,
+    verbose=True,
+):
+    """Experiment A: evaluate duration and learning-rate stability."""
+    results = {}
+    seeds = tuple(seeds)
+    for batches, rate in product(training_batches, learning_rates):
+        key = (int(batches), float(rate))
+        if verbose:
+            print(f"\nStability: batches={key[0]}, learning_rate={key[1]:g}")
+        result = _train_and_evaluate_setting(
+            museum_factory, temperature, beta, key[0], batch_size, key[1],
+            seeds, evaluation_episodes, max_steps,
+        )
+        results[key] = result
+        if verbose:
+            print(f"catch={result['catch_rate']:.1%} ± {result['catch_rate_std']:.1%}")
+    return results
+
+
+def select_stable_training_setting(results):
+    """Select best mean catch rate, then lowest seed variation, then shortest run."""
+    if not results:
+        raise ValueError("Cannot select parameters from empty results")
+    return max(
+        results,
+        key=lambda key: (
+            results[key]["catch_rate"],
+            -results[key]["catch_rate_std"],
+            -key[0],
+            -key[1],
+        ),
+    )
+
+
+def run_batch_size_experiment(
+    training_batches,
+    learning_rate,
+    batch_sizes=(10, 20, 50),
+    seeds=range(5),
+    temperature=1.0,
+    beta=1.0,
+    museum_factory=create_open_museum,
+    evaluation_episodes=500,
+    max_steps=200,
+    verbose=True,
+):
+    """Experiment B: compare batch sizes at selected rate and duration."""
+    results = {}
+    seeds = tuple(seeds)
+    for batch_size in batch_sizes:
+        batch_size = int(batch_size)
+        if verbose:
+            print(f"\nBatch size: {batch_size}")
+        result = _train_and_evaluate_setting(
+            museum_factory, temperature, beta, int(training_batches), batch_size,
+            float(learning_rate), seeds, evaluation_episodes, max_steps,
+        )
+        results[batch_size] = result
+        if verbose:
+            print(f"catch={result['catch_rate']:.1%} ± {result['catch_rate_std']:.1%}")
+    return results
+
+
+def select_batch_size(results):
+    """Choose batch size by catch rate, stability, then computational cost."""
+    if not results:
+        raise ValueError("Cannot select a batch size from empty results")
+    return max(
+        results,
+        key=lambda size: (
+            results[size]["catch_rate"],
+            -results[size]["catch_rate_std"],
+            -size,
+        ),
+    )
+
 def save_results_csv(results, filename):
     if not results:
         print("No results to save.")

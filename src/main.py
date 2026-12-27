@@ -1,31 +1,49 @@
 from environment import MuseumEnvironment
 from thief import Thief
 from agent import SurveillanceAgent
-from training import train_agent
+from training import train_agent, evaluate_agent
+from training import plot_training_progress
 
-# Create the museum
 museum = MuseumEnvironment(rows=3, cols=3)
-
-# Create the thief
 thief = Thief(museum, beta=1.0)
 
-# Create the surveillance agent
 rooms = list(museum.graph.nodes)
 
-agent = SurveillanceAgent(
+# 1. Evaluate an untrained agent
+baseline_agent = SurveillanceAgent(
     rooms,
     temperature=1.0
 )
 
-# Train the agent
-results = train_agent(
-    museum,
-    thief,
-    agent,
-    episodes=100,
-    batch_size=20,
-    learning_rate=0.01
+print("UNTRAINED AGENT")
+baseline_results = evaluate_agent(
+    museum, thief, baseline_agent, episodes=500
 )
 
-# Display the learned policy
-agent.visualize_policy(rows=3, cols=3)
+# 2. Train a separate agent
+trained_agent = SurveillanceAgent(
+    rooms,
+    temperature=1.0
+)
+
+print("\nTRAINING AGENT")
+training_rewards = train_agent(
+    museum,
+    thief,
+    trained_agent,
+    episodes=100,
+    batch_size=20,
+    learning_rate=0.01,
+)
+
+# 3. Evaluate the trained agent
+print("\nTRAINED AGENT")
+trained_results = evaluate_agent(
+    museum, thief, trained_agent, episodes=500
+)
+
+# 4. Visualize the learned policy
+trained_agent.visualize_policy(rows=3, cols=3)
+
+# 5. Plot the training progress
+plot_training_progress(training_rewards)

@@ -104,3 +104,85 @@ def train_agent(
             )
 
     return results
+
+def evaluate_agent(
+    env,
+    thief,
+    agent,
+    episodes=500,
+    max_steps=200
+):
+    caught = 0
+    escaped = 0
+    timeouts = 0
+    total_steps = 0
+    total_reward = 0
+
+    for _ in range(episodes):
+
+        trajectory, reward, outcome = run_episode(
+            env,
+            thief,
+            agent,
+            max_steps=max_steps
+        )
+
+        total_steps += len(trajectory)
+        total_reward += reward
+
+        if outcome == "caught":
+            caught += 1
+
+        elif outcome == "escaped":
+            escaped += 1
+
+        else:
+            timeouts += 1
+
+    results = {
+        "catch_rate": caught / episodes,
+        "escape_rate": escaped / episodes,
+        "timeout_rate": timeouts / episodes,
+        "average_steps": total_steps / episodes,
+        "average_reward": total_reward / episodes
+    }
+
+    print("\nEvaluation results")
+    print("------------------")
+    print(f"Episodes:       {episodes}")
+    print(f"Caught:         {caught}")
+    print(f"Escaped:        {escaped}")
+    print(f"Timeouts:       {timeouts}")
+    print(f"Catch rate:     {results['catch_rate']:.2%}")
+    print(f"Escape rate:    {results['escape_rate']:.2%}")
+    print(f"Timeout rate:   {results['timeout_rate']:.2%}")
+    print(f"Average steps:  {results['average_steps']:.2f}")
+    print(f"Average reward: {results['average_reward']:.3f}")
+
+    return results
+
+import matplotlib.pyplot as plt
+import numpy as np
+
+
+def plot_training_progress(rewards, window=100):
+
+    moving_average = np.convolve(
+        rewards,
+        np.ones(window) / window,
+        mode="valid"
+    )
+
+    plt.figure(figsize=(10, 5))
+
+    plt.plot(
+        range(window - 1, len(rewards)),
+        moving_average
+    )
+
+    plt.xlabel("Episode")
+    plt.ylabel("Average reward")
+    plt.title(f"Training progress ({window}-episode moving average)")
+
+    plt.grid(True)
+    plt.show()

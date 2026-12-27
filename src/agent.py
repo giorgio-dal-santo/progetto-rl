@@ -29,9 +29,8 @@ class SurveillanceAgent:
         probabilities = exp_z / np.sum(exp_z)
 
         return probabilities
-
-    def select_action(self):
-
+    
+    def select_action_with_info(self):
         probabilities = self.get_probabilities()
 
         action_index = np.random.choice(
@@ -41,7 +40,21 @@ class SurveillanceAgent:
 
         selected_room = self.rooms[action_index]
 
-        return selected_room
+        return selected_room, action_index, probabilities.copy()
+
+
+    def update_policy(self, trajectory, returns, learning_rate):
+        gradient = np.zeros_like(self.theta)
+
+        for (action_index, probabilities), G in zip(trajectory, returns):
+            one_hot = np.zeros(len(self.rooms))
+            one_hot[action_index] = 1
+
+            gradient += (G / self.temperature) * (
+                one_hot - probabilities
+            )
+
+        self.theta += learning_rate * gradient
     
     def visualize_policy(self, rows, cols):
 

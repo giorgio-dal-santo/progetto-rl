@@ -31,7 +31,7 @@ training_rewards = train_agent(
     museum,
     thief,
     trained_agent,
-    episodes=100,
+    episodes=3000,
     batch_size=20,
     learning_rate=0.01,
 )

@@ -90,19 +90,6 @@ def train_agent(
             learning_rate
         )
 
-        if (episode + 1) % 10 == 0:
-
-            recent_rewards = results[-batch_size * 10:]
-
-            catch_rate = np.mean(
-                [r > 0 for r in recent_rewards]
-            )
-
-            print(
-                f"Training batch {episode + 1} | "
-                f"Catch rate: {catch_rate:.2%}"
-            )
-
     return results
 
 def evaluate_agent(

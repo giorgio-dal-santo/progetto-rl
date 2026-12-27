@@ -1,65 +1,60 @@
 from environment import MuseumEnvironment
-from thief import Thief
-from agent import SurveillanceAgent
-from training import train_agent, evaluate_agent
+from experiments import (
+    create_bottleneck_museum,
+    create_walled_museum,
+    run_baseline_experiment,
+    run_prudence_experiment,
+    run_temperature_experiment,
+    run_topology_experiment,
+)
 from training import plot_training_progress
-from baselines import UniformSurveillance, FixedSurveillance
 
-rows = 3
-cols = 3
 
-museum = MuseumEnvironment(rows, cols)
-thief = Thief(museum, beta=1.0)
+def main():
+    rows = 3
+    cols = 3
 
-rooms = list(museum.graph.nodes)
+    open_museum = MuseumEnvironment(rows, cols)
 
-# Baseline 1: Uniform surveillance
-uniform_agent = UniformSurveillance(rooms)
+    # 1. Baseline comparison
+    training_rewards, trained_agent, baseline_results = (
+        run_baseline_experiment(open_museum)
+    )
+    trained_agent.visualize_policy(rows, cols)
+    plot_training_progress(training_rewards)
 
-# Baseline 2: Fixed surveillance
-fixed_agent = FixedSurveillance(
-    rooms,
-    fixed_room=4
-)
+    # 2. Museum topology
+    walled_museum = create_walled_museum()
+    bottleneck_museum = create_bottleneck_museum()
 
-# Baseline 3: Trained Softmax
-trained_agent = SurveillanceAgent(
-    rooms,
-    temperature=1.0
-)
+    topology_results = {
+        "Open": run_topology_experiment(open_museum, "Open museum"),
+        "Walls": run_topology_experiment(walled_museum, "Museum with walls"),
+        "Bottleneck": run_topology_experiment(
+            bottleneck_museum,
+            "Museum with bottleneck",
+        ),
+    }
 
-# Train only the Softmax agent
-training_rewards = train_agent(
-    museum,
-    thief,
-    trained_agent,
-    episodes=3000,
-    batch_size=20,
-    learning_rate=0.01,
-)
-
-# Evaluate all three agents
-agents = {
-    "Uniform": uniform_agent,
-    "Fixed (room 4)": fixed_agent,
-    "Trained Softmax": trained_agent
-}
-
-results = {}
-
-for name, agent in agents.items():
-
-    print(f"\nEvaluating: {name}")
-
-    results[name] = evaluate_agent(
-        museum,
-        thief,
-        agent,
-        episodes=500
+    # 3. Temperature
+    temperature_results = run_temperature_experiment(
+        open_museum,
+        temperatures=[0.2, 0.5, 1.0, 2.0, 5.0],
     )
 
-# Visualize the learned policy
-trained_agent.visualize_policy(rows, cols)
+    # 4. Thief prudence
+    prudence_results = run_prudence_experiment(
+        open_museum,
+        prudence_values=[0, 0.5, 1, 2, 5],
+    )
 
-# Plot the training progress
-plot_training_progress(training_rewards)
+    return {
+        "baseline": baseline_results,
+        "topology": topology_results,
+        "temperature": temperature_results,
+        "prudence": prudence_results,
+    }
+
+
+if __name__ == "__main__":
+    main()

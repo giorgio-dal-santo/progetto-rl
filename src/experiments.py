@@ -1,401 +1,189 @@
+"""Three studies, each with several training seeds:
+  1. museum topology                (tau=1, beta=2)
+  2. policy temperature x topology  (beta=2)
+  3. thief's prudence x topology    (tau=1)
+
+Usage: python experiments.py [--seeds 5] [--episodes 40000]
+Every trained run is cached in results/runs, so an interrupted execution
+resumes where it stopped. Delete that folder after changing env/thief/agent.
+"""
+import argparse
 import csv
-from itertools import product
-import numpy as np
-import pandas as pd
+import os
+
+import matplotlib
+matplotlib.use("Agg")
 import matplotlib.pyplot as plt
-import seaborn as sns
+import numpy as np
 
-from agent import SurveillanceAgent
-from baselines import UniformSurveillance
-from environment import MuseumEnvironment
-from thief import Thief
-from training import evaluate_agent, train_agent
+from agent import SoftmaxGuard, entropy, evaluate, softmax, train
+from env import MuseumHeistEnv
+from museum import topologies
 
-
-def create_open_museum(rows=3, cols=3):
-    return MuseumEnvironment(rows=rows, cols=cols)
-
-# only for 3x3 museum
-def create_walled_museum(rows=3, cols=3):
-    museum = MuseumEnvironment(rows=rows, cols=cols)
-    for edge in ((1, 4), (4, 7), (3, 4)):
-        museum.add_wall(*edge)
-    return museum
-
-# only for 3x3 museum
-def create_bottleneck_museum(rows=3, cols=3):
-    museum = MuseumEnvironment(rows=rows, cols=cols)
-    # Keep a connected, narrow route through the center of the grid.
-    allowed_edges = {
-        (0, 1), (1, 2), (1, 4), (3, 4),
-        (4, 5), (4, 7), (6, 7), (7, 8),
-    }
-    for u, v in list(museum.graph.edges):
-        if (u, v) not in allowed_edges and (v, u) not in allowed_edges:
-            museum.add_wall(u, v)
-    return museum
-
-def default_topologies():
-    """Return fresh environments so experiment conditions never share state."""
-    return {
-        "open": create_open_museum,
-        "walled": create_walled_museum,
-        "bottleneck": create_bottleneck_museum,
-    }
+OUT = "results"
+TAUS = (0.5, 1.0, 2.0, 4.0)
+BETAS = (0.0, 0.5, 2.0, 8.0)
+TAU0, BETA0, LR, EVAL_EPISODES = 1.0, 2.0, 0.2, 5000
+MAPS = topologies()
 
 
-def run_factorial_experiment(
-    topologies=None,
-    temperatures=(0.2, 0.5, 1.0, 2.0, 5.0),
-    prudence_values=(0.0, 0.5, 1.0, 2.0, 5.0),
-    seeds=(0,),
-    training_batches=1000,
-    batch_size=20,
-    evaluation_episodes=500,
-    learning_rate=0.01,
-    max_steps=200,
-    include_uniform_baseline=True,
-    verbose=True,
-):
-    """Train/evaluate each topology × temperature × prudence × seed condition.
-
-    ``topologies`` maps readable names to zero-argument environment factories.
-    Results are keyed by ``(topology, temperature, beta)`` and include metrics,
-    final policy probabilities, and per-seed observations.
-    """
-    topologies = default_topologies() if topologies is None else topologies
-    temperatures = tuple(float(value) for value in temperatures)
-    prudence_values = tuple(float(value) for value in prudence_values)
-    seeds = tuple(int(seed) for seed in seeds)
-
-    if not topologies or not temperatures or not prudence_values or not seeds:
-        raise ValueError("Topologies, temperatures, prudence values, and seeds must be non-empty")
-    if any(tau <= 0 for tau in temperatures):
-        raise ValueError("Every temperature must be positive")
-    if any(beta < 0 for beta in prudence_values):
-        raise ValueError("Prudence values must be non-negative")
-    if training_batches <= 0 or batch_size <= 0 or evaluation_episodes <= 0:
-        raise ValueError("Episode counts must be positive")
-
-    results = {}
-    conditions = product(topologies.items(), temperatures, prudence_values)
-    for (topology_name, museum_factory), tau, beta in conditions:
-        condition_key = (topology_name, tau, beta)
-        seed_runs = []
-
-        if verbose:
-            print(f"\n=== topology={topology_name}, temperature={tau:g}, prudence={beta:g} ===")
-
-        for seed in seeds:
-            # The environment and all stochastic choices use NumPy's global RNG.
-            # Reset per seed to make each condition reproducible.
-            np.random.seed(seed)
-            museum = museum_factory()
-            rooms = list(museum.graph.nodes)
-            thief = Thief(museum, beta=beta)
-            agent = SurveillanceAgent(rooms, temperature=tau)
-
-            train_agent(
-                museum,
-                thief,
-                agent,
-                episodes=training_batches,
-                batch_size=batch_size,
-                learning_rate=learning_rate,
-            )
-            np.random.seed(seed + 1_000_000)
-            learned_metrics = evaluate_agent(
-                museum,
-                thief,
-                agent,
-                episodes=evaluation_episodes,
-                max_steps=max_steps,
-                verbose=False,
-            )
-
-            run = {
-                "seed": seed,
-                "metrics": learned_metrics,
-                "probabilities": dict(zip(rooms, agent.get_probabilities().tolist())),
-            }
-            if include_uniform_baseline:
-                np.random.seed(seed + 1_000_000)
-                run["uniform_metrics"] = evaluate_agent(
-                    museum,
-                    thief,
-                    UniformSurveillance(rooms),
-                    episodes=evaluation_episodes,
-                    max_steps=max_steps,
-                    verbose=False,
-                )
-            seed_runs.append(run)
-
-        metric_names = seed_runs[0]["metrics"].keys()
-        mean_metrics = {}
-        std_metrics = {}
-
-        for name in metric_names:
-
-            values = [
-                run["metrics"][name]
-                for run in seed_runs
-            ]
-
-            mean_metrics[name] = float(np.mean(values))
-
-            std_metrics[name] = float(
-                np.std(values, ddof=1)
-            ) if len(values) > 1 else 0.0
-            
-        mean_probabilities = {
-            room: float(np.mean([run["probabilities"][room] for run in seed_runs]))
-            for room in seed_runs[0]["probabilities"]
-        }
-        summary = {
-            "metrics": mean_metrics,
-            "std_metrics": std_metrics,
-            "probabilities": mean_probabilities,
-            "runs": seed_runs
-        }
-        if include_uniform_baseline:
-            baseline_names = seed_runs[0]["uniform_metrics"].keys()
-            summary["uniform_metrics"] = {
-                name: float(np.mean([run["uniform_metrics"][name] for run in seed_runs]))
-                for name in baseline_names
-            }
-        results[condition_key] = summary
-
-        if verbose:
-            metrics = summary["metrics"]
-            print(
-                f"catch={metrics['catch_rate']:.1%}, escape={metrics['escape_rate']:.1%}, "
-                f"timeout={metrics['timeout_rate']:.1%}, steps={metrics['average_steps']:.1f}"
-            )
-
-    return results
+def cached(path, compute):
+    if os.path.exists(path):
+        return dict(np.load(path))
+    result = compute()
+    np.savez(path + ".tmp.npz", **result)
+    os.replace(path + ".tmp.npz", path)          # never leaves a half-written run
+    return result
 
 
-def print_factorial_summary(results):
-    """Print one compact row per experimental condition."""
-    print("\nFactorial experiment summary")
-    print("topology       tau   beta   catch   escape   timeout   uniform catch")
-    for (topology, tau, beta), result in results.items():
-        metrics = result["metrics"]
-        baseline = result.get("uniform_metrics", {}).get("catch_rate", float("nan"))
-        print(
-            f"{topology:<13} {tau:>4.1f}  {beta:>5.1f}  "
-            f"{metrics['catch_rate']:>6.1%}  {metrics['escape_rate']:>6.1%}  "
-            f"{metrics['timeout_rate']:>7.1%}  {baseline:>12.1%}"
-        )
+def run(name, tau, beta, seed, episodes):
+    """Train one guard and evaluate the frozen policy."""
+    def compute():
+        env = MuseumHeistEnv(MAPS[name], beta)
+        agent = SoftmaxGuard(MAPS[name].n_rooms, tau, LR, seed=seed)
+        first = train(env, agent, episodes // 2, seed=seed)
+        half = agent.probs()
+        second = train(env, agent, episodes // 2, seed=seed + 1000)
+        p = agent.probs()
+        return dict(theta=agent.theta, p=p, history=np.concatenate([first, second]),
+                    catch=evaluate(env, p, EVAL_EPISODES)[0], entropy=entropy(p),
+                    # total variation distance between half-way and final policy
+                    drift=0.5 * np.abs(p - half).sum())
+    return cached(f"{OUT}/runs/{name}_tau{tau}_beta{beta}_seed{seed}_ep{episodes}.npz", compute)
 
 
-def _train_and_evaluate_setting(
-    museum_factory,
-    temperature,
-    beta,
-    training_batches,
-    batch_size,
-    learning_rate,
-    seeds,
-    evaluation_episodes,
-    max_steps,
-):
-    runs = []
-    for seed in seeds:
-        np.random.seed(seed)
-        museum = museum_factory()
-        rooms = list(museum.graph.nodes)
-        agent = SurveillanceAgent(rooms, temperature=temperature)
-        thief = Thief(museum, beta=beta)
-        train_agent(
-            museum,
-            thief,
-            agent,
-            episodes=training_batches,
-            batch_size=batch_size,
-            learning_rate=learning_rate,
-        )
-        np.random.seed(seed + 1_000_000)
-        metrics = evaluate_agent(
-            museum,
-            thief,
-            agent,
-            episodes=evaluation_episodes,
-            max_steps=max_steps,
-            verbose=False,
-        )
-        runs.append({"seed": seed, "metrics": metrics,
-                     "probabilities": dict(zip(rooms, agent.get_probabilities().tolist()))})
-
-    metrics = runs[0]["metrics"].keys()
-    summary = {
-        name: float(np.mean([run["metrics"][name] for run in runs]))
-        for name in metrics
-    }
-    summary["catch_rate_std"] = float(
-        np.std([run["metrics"]["catch_rate"] for run in runs])
-    )
-    summary["runs"] = runs
-    return summary
+def posthoc(name, tau, seed, episodes):
+    """Same theta (trained at tau=1), evaluated with another temperature."""
+    def compute():
+        p = softmax(run(name, TAU0, BETA0, seed, episodes)["theta"], tau)
+        env = MuseumHeistEnv(MAPS[name], BETA0)
+        return dict(p=p, catch=evaluate(env, p, EVAL_EPISODES)[0], entropy=entropy(p))
+    return cached(f"{OUT}/runs/posthoc_{name}_tau{tau}_seed{seed}_ep{episodes}.npz", compute)
 
 
-def run_training_stability_experiment(
-    training_batches=(500, 1000, 2000, 5000),
-    learning_rates=(0.001, 0.005, 0.01, 0.05),
-    seeds=range(5),
-    temperature=1.0,
-    beta=1.0,
-    museum_factory=create_open_museum,
-    batch_size=20,
-    evaluation_episodes=500,
-    max_steps=200,
-    verbose=True,
-):
-    """Experiment A: evaluate duration and learning-rate stability."""
-    results = {}
-    seeds = tuple(seeds)
-    for batches, rate in product(training_batches, learning_rates):
-        key = (int(batches), float(rate))
-        if verbose:
-            print(f"\nStability: batches={key[0]}, learning_rate={key[1]:g}")
-        result = _train_and_evaluate_setting(
-            museum_factory, temperature, beta, key[0], batch_size, key[1],
-            seeds, evaluation_episodes, max_steps,
-        )
-        results[key] = result
-        if verbose:
-            print(f"catch={result['catch_rate']:.1%} ± {result['catch_rate_std']:.1%}")
-    return results
+def uniform_catch(name, beta):
+    def compute():
+        env = MuseumHeistEnv(MAPS[name], beta)
+        p = np.full(MAPS[name].n_rooms, 1 / MAPS[name].n_rooms)
+        return dict(catch=evaluate(env, p, EVAL_EPISODES)[0])
+    return float(cached(f"{OUT}/runs/uniform_{name}_beta{beta}.npz", compute)["catch"])
 
 
-def select_stable_training_setting(results):
-    """Select best mean catch rate, then lowest seed variation, then shortest run."""
-    if not results:
-        raise ValueError("Cannot select parameters from empty results")
-    return max(
-        results,
-        key=lambda key: (
-            results[key]["catch_rate"],
-            -results[key]["catch_rate_std"],
-            -key[0],
-            -key[1],
-        ),
-    )
+def draw_map(ax, museum, p, numbers=True):
+    im = ax.imshow(p.reshape(museum.height, museum.width), cmap="YlOrRd", vmin=0, vmax=1)
+    if numbers:
+        for s in range(museum.n_rooms):
+            r, c = museum.cell(s)
+            ax.text(c, r, f"{100 * p[s]:.0f}", ha="center", va="center", fontsize=7,
+                    color="white" if p[s] > .6 else "black")
+    for wall in museum.walls:
+        a, b = sorted(wall)
+        (r1, c1), (r2, c2) = museum.cell(a), museum.cell(b)
+        if r1 == r2:
+            ax.plot([c1 + .5] * 2, [r1 - .5, r1 + .5], "k", lw=3)
+        else:
+            ax.plot([c1 - .5, c1 + .5], [r1 + .5] * 2, "k", lw=3)
+    ax.set_xticks([]); ax.set_yticks([])
+    return im
 
 
-def run_batch_size_experiment(
-    training_batches,
-    learning_rate,
-    batch_sizes=(10, 20, 50),
-    seeds=range(5),
-    temperature=1.0,
-    beta=1.0,
-    museum_factory=create_open_museum,
-    evaluation_episodes=500,
-    max_steps=200,
-    verbose=True,
-):
-    """Experiment B: compare batch sizes at selected rate and duration."""
-    results = {}
-    seeds = tuple(seeds)
-    for batch_size in batch_sizes:
-        batch_size = int(batch_size)
-        if verbose:
-            print(f"\nBatch size: {batch_size}")
-        result = _train_and_evaluate_setting(
-            museum_factory, temperature, beta, int(training_batches), batch_size,
-            float(learning_rate), seeds, evaluation_episodes, max_steps,
-        )
-        results[batch_size] = result
-        if verbose:
-            print(f"catch={result['catch_rate']:.1%} ± {result['catch_rate_std']:.1%}")
-    return results
+def heatmap_grid(rows, row_labels, filename, title):
+    """rows[i][j] = probability vector for row i and topology j (colour 0..1,
+    numbers in %)."""
+    fig, axes = plt.subplots(len(rows), len(MAPS), squeeze=False, layout="constrained",
+                             figsize=(3 * len(MAPS), 3 * len(rows) + .5))
+    for i, row in enumerate(rows):
+        for j, (name, p) in enumerate(zip(MAPS, row)):
+            im = draw_map(axes[i, j], MAPS[name], p)
+            if i == 0:
+                axes[i, j].set_title(name)
+        axes[i, 0].set_ylabel(row_labels[i])
+    fig.suptitle(title)
+    fig.colorbar(im, ax=axes, shrink=.6, label="camera probability")
+    fig.savefig(f"{OUT}/{filename}", dpi=130)
+    plt.close(fig)
 
 
-def select_batch_size(results):
-    """Choose batch size by catch rate, stability, then computational cost."""
-    if not results:
-        raise ValueError("Cannot select a batch size from empty results")
-    return max(
-        results,
-        key=lambda size: (
-            results[size]["catch_rate"],
-            -results[size]["catch_rate_std"],
-            -size,
-        ),
-    )
+def curves(table, study, values, xlabel, filename):
+    fig, axes = plt.subplots(1, 2, figsize=(10, 4), layout="constrained")
+    for ax, metric in zip(axes, ("catch", "entropy")):
+        for name in MAPS:
+            data = np.array([[r[metric] for r in table if r["study"] == study
+                              and r["map"] == name and r["value"] == v] for v in values])
+            ax.errorbar(range(len(values)), data.mean(1), data.std(1), marker="o",
+                        capsize=3, label=name)
+        ax.set_xticks(range(len(values)), [str(v) for v in values])
+        ax.set_xlabel(xlabel)
+        ax.set_ylabel("catch rate" if metric == "catch" else "normalised entropy")
+    axes[0].legend()
+    fig.savefig(f"{OUT}/{filename}", dpi=130)
+    plt.close(fig)
 
-def save_results_csv(results, filename):
-    if not results:
-        print("No results to save.")
-        return
 
-    rows = []
-    for (topology, tau, beta), summary in results.items():
-        metrics = summary.get("metrics", {})
-        uniform_metrics = summary.get("uniform_metrics", {})
-        rows.append({
-            "topology": topology,
-            "temperature": tau,
-            "prudence": beta,
-            "catch_rate": metrics.get("catch_rate"),
-            "catch_rate_std": summary["std_metrics"]["catch_rate"],            
-            "escape_rate": metrics.get("escape_rate"),
-            "escape_rate_std": summary["std_metrics"]["escape_rate"],
-            "timeout_rate": metrics.get("timeout_rate"),
-            "timeout_rate_std": summary["std_metrics"]["timeout_rate"],
-            "average_steps": metrics.get("average_steps"),
-            "uniform_catch_rate": uniform_metrics.get("catch_rate"),
-            "uniform_escape_rate": uniform_metrics.get("escape_rate"),
-            "uniform_timeout_rate": uniform_metrics.get("timeout_rate"),
-            "uniform_average_steps": uniform_metrics.get("average_steps"),
-        })
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--seeds", type=int, default=5)
+    parser.add_argument("--episodes", type=int, default=40_000)
+    args = parser.parse_args()
+    seeds, ep = range(args.seeds), args.episodes
+    os.makedirs(f"{OUT}/runs", exist_ok=True)
+    table = []
 
-    fieldnames = list(rows[0].keys())
-    with open(filename, "w", newline="") as file:
-        writer = csv.DictWriter(file, fieldnames=fieldnames)
+    def study(label, title, values, one_run, baseline):
+        print(f"\n== {title} ==")
+        print(f"{'map':10s} {'value':>6s} {'catch':>15s} {'uniform':>8s} {'entropy':>13s} {'drift':>6s}")
+        rows = [[] for _ in values]
+        for name in MAPS:
+            for i, v in enumerate(values):
+                runs = [one_run(name, v, s) for s in seeds]
+                rows[i].append(np.mean([r["p"] for r in runs], axis=0))
+                for s, r in zip(seeds, runs):
+                    table.append(dict(study=label, map=name, value=v, seed=s,
+                                      catch=float(r["catch"]), entropy=float(r["entropy"]),
+                                      drift=float(r["drift"]) if "drift" in r else ""))
+                c = np.array([r["catch"] for r in runs])
+                h = np.array([r["entropy"] for r in runs])
+                drift = f"{np.mean([r['drift'] for r in runs]):6.3f}" if "drift" in runs[0] else "     -"
+                print(f"{name:10s} {v:>6} {c.mean():7.3f}+-{c.std():.3f} {baseline(name, v):8.3f} "
+                      f"{h.mean():6.3f}+-{h.std():.3f} {drift}", flush=True)
+        return rows
+
+    # 1. topology
+    rows = study("topology", "1. Topology (tau=1, beta=2)", (BETA0,),
+                 lambda n, v, s: run(n, TAU0, v, s, ep), uniform_catch)
+    heatmap_grid(rows, ["seed mean"], "1_topology.png", "Topology (tau=1, beta=2)")
+    per_seed = [[run(n, TAU0, BETA0, s, ep)["p"] for n in MAPS] for s in seeds]
+    heatmap_grid(per_seed, [f"seed {s}" for s in seeds], "1_topology_per_seed.png",
+                 "Individual training seeds")
+    plt.figure(figsize=(7, 4))
+    for name in MAPS:
+        h = np.mean([run(name, TAU0, BETA0, s, ep)["history"] for s in seeds], axis=0)
+        k = min(50, len(h))
+        plt.plot(np.arange(len(h) - k + 1) * 32, np.convolve(h, np.ones(k) / k, "valid"), label=name)
+    plt.xlabel("episodes"); plt.ylabel("training catch rate"); plt.legend()
+    plt.tight_layout(); plt.savefig(f"{OUT}/1_learning_curves.png", dpi=130); plt.close()
+
+    # 2. temperature x topology
+    for label, title, fn, stem in (
+            ("tau_train", "2a. Temperature during training (fixed lr)",
+             lambda n, v, s: run(n, v, BETA0, s, ep), "2a_tau_train"),
+            ("tau_after", "2b. Temperature changed after training at tau=1",
+             lambda n, v, s: posthoc(n, v, s, ep), "2b_tau_after")):
+        rows = study(label, title, TAUS, fn, lambda n, v: uniform_catch(n, BETA0))
+        heatmap_grid(rows, [f"tau={t}" for t in TAUS], f"{stem}_heatmaps.png", title)
+        curves(table, label, TAUS, "tau", f"{stem}_curves.png")
+
+    # 3. prudence x topology
+    rows = study("beta", "3. Prudence (tau=1)", BETAS,
+                 lambda n, v, s: run(n, TAU0, v, s, ep), uniform_catch)
+    heatmap_grid(rows, [f"beta={b}" for b in BETAS], "3_beta_heatmaps.png", "Prudence vs topology")
+    curves(table, "beta", BETAS, "beta", "3_beta_curves.png")
+
+    with open(f"{OUT}/all_runs.csv", "w", newline="") as f:
+        writer = csv.DictWriter(f, fieldnames=list(table[0]))
         writer.writeheader()
-        writer.writerows(rows)
+        writer.writerows(table)
 
-    print(f"Results saved to {filename}")
-    
-def plot_factorial_heatmaps(filename):
 
-    df = pd.read_csv(filename)
-    df.columns = df.columns.str.strip()
-
-    topologies = df["topology"].unique()
-
-    fig, axes = plt.subplots(
-        1, len(topologies),
-        figsize=(16, 5)
-    )
-
-    for ax, topology in zip(axes, topologies):
-
-        subset = df[df["topology"] == topology]
-
-        pivot = subset.pivot(
-            index="prudence",
-            columns="temperature",
-            values="catch_rate"
-        )
-
-        sns.heatmap(
-            pivot,
-            annot=True,
-            fmt=".2f",
-            cmap="viridis",
-            vmin=0,
-            vmax=1,
-            ax=ax
-        )
-
-        ax.set_title(topology.capitalize())
-        ax.set_xlabel("Temperature")
-        ax.set_ylabel("Thief prudence")
-
-    plt.suptitle("Catch Rate: Temperature × Prudence × Topology")
-    plt.tight_layout()
-    plt.savefig("factorial_heatmaps.png", dpi=150)
-    plt.show()
+if __name__ == "__main__":
+    main()

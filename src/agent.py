@@ -1,123 +1,78 @@
 import numpy as np
 
 
-class SurveillanceAgent:
-
-    def __init__(self, rooms, temperature=1.0):
-
-        self.rooms = list(rooms)
-
-        if temperature <= 0:
-            raise ValueError("Temperature must be positive")
-
-        self.temperature = temperature
-
-        # One parameter per room
-        self.theta = np.zeros(len(self.rooms))
-
-    def get_probabilities(self):
-
-        # Apply temperature
-        z = self.theta / self.temperature
-
-        # Numerical stability
-        z = z - np.max(z)
-
-        # Calculate Softmax
-        exp_z = np.exp(z)
-
-        probabilities = exp_z / np.sum(exp_z)
-
-        return probabilities
-    
-    def select_action_with_info(self):
-        probabilities = self.get_probabilities()
-
-        action_index = np.random.choice(
-            len(self.rooms),
-            p=probabilities
-        )
-
-        selected_room = self.rooms[action_index]
-
-        return selected_room, action_index, probabilities.copy()
+def softmax(theta, tau):
+    z = theta / tau
+    p = np.exp(z - z.max())
+    return p / p.sum()
 
 
-    def update_policy(self, trajectory, returns, learning_rate):
-        gradient = np.zeros_like(self.theta)
+class SoftmaxGuard:
+    def __init__(self, n_actions, tau=1.0, lr=0.2, seed=0):
+        self.theta = np.zeros(n_actions)         # uniform initial policy
+        self.tau, self.lr = tau, lr
+        self.baseline = 0.0
+        self.rng = np.random.default_rng(seed)
 
-        for (action_index, probabilities), G in zip(trajectory, returns):
-            one_hot = np.zeros(len(self.rooms))
-            one_hot[action_index] = 1
+    def probs(self):
+        return softmax(self.theta, self.tau)
 
-            gradient += (G / self.temperature) * (
-                one_hot - probabilities
-            )
+    def act(self, p=None):
+        cdf = np.cumsum(self.probs() if p is None else p)
+        return int(min(np.searchsorted(cdf, self.rng.random() * cdf[-1], "right"),
+                       len(cdf) - 1))
 
-        self.theta += learning_rate * gradient
-    
-    
-    def update_batch(self, batch, learning_rate):
+    def update(self, batch):
+        """batch: list of (actions, return).
+        grad log pi(a) = (onehot(a) - pi) / tau
+        grad J ~ mean_episodes[(G - b) * sum_t grad log pi(a_t)]"""
+        p = self.probs()
+        grad = np.zeros_like(self.theta)
+        for actions, G in batch:
+            counts = np.bincount(actions, minlength=len(p))
+            grad += (G - self.baseline) * (counts - len(actions) * p) / self.tau
+        self.theta += self.lr * grad / len(batch)
+        # Baseline updated AFTER the gradient, so it is independent of this batch.
+        self.baseline += 0.05 * (np.mean([G for _, G in batch]) - self.baseline)
 
-        batch_gradient = np.zeros_like(self.theta)
 
-        for trajectory, episode_reward in batch:
+def run_episode(env, agent, p, seed=None):
+    """Play until the outcome is decided. Camera choices made after the escape
+    cannot change the reward, so they are not simulated or learned from."""
+    env.reset(seed=seed)
+    actions = []
+    while True:
+        a = agent.act(p)
+        _, reward, terminated, truncated, info = env.step(a)
+        actions.append(a)
+        if info["outcome"] is not None or terminated or truncated:
+            return actions, reward
 
-            episode_gradient = np.zeros_like(self.theta)
 
-            for action_index, probabilities in trajectory:
+def train(env, agent, episodes=40_000, batch_size=32, seed=0):
+    env.reset(seed=seed)
+    history = []
+    for _ in range(episodes // batch_size):
+        p = agent.probs()
+        batch = [run_episode(env, agent, p) for _ in range(batch_size)]
+        agent.update(batch)
+        history.append(np.mean([G > 0 for _, G in batch]))
+    return np.array(history)
 
-                one_hot = np.zeros(len(self.rooms))
-                one_hot[action_index] = 1
 
-                episode_gradient += (
-                    one_hot - probabilities
-                ) / self.temperature
+def evaluate(env, p, episodes=5000, seed=12345):
+    """Frozen policy, fresh episodes. Returns catch rate, 95% CI half-width,
+    and mean rounds until the outcome. Same seed => same start/target pairs."""
+    agent = SoftmaxGuard(len(p), seed=seed)
+    wins, lengths = 0, 0
+    for i in range(episodes):
+        actions, G = run_episode(env, agent, p, seed=seed + i)
+        wins += G > 0
+        lengths += len(actions)
+    rate = wins / episodes
+    return rate, 1.96 * np.sqrt(rate * (1 - rate) / episodes), lengths / episodes
 
-            batch_gradient += episode_gradient * episode_reward
 
-        # Average the gradients
-        batch_gradient /= len(batch)
-        
-        # Gradient ascent
-        self.theta += learning_rate * batch_gradient
-    
-    def visualize_policy(self, rows, cols):
-
-        import matplotlib.pyplot as plt
-        import numpy as np
-
-        probabilities = self.get_probabilities()
-
-        # Convert probabilities into museum grid
-        heatmap = np.array(probabilities).reshape(rows, cols)
-
-        plt.figure(figsize=(7, 6))
-
-        plt.imshow(
-            heatmap,
-            cmap="YlOrRd",
-            interpolation="nearest"
-        )
-
-        plt.colorbar(label="Selection Probability")
-
-        plt.title("Surveillance Policy")
-
-        for r in range(rows):
-            for c in range(cols):
-
-                room = r * cols + c
-
-                plt.text(
-                    c, r,
-                    f"Room {room}\n{heatmap[r, c]:.2%}",
-                    ha="center",
-                    va="center",
-                    color="black"
-                )
-
-        plt.show()
-
-        
-        
+def entropy(p):
+    q = p[p > 0]
+    return float(-(q * np.log(q)).sum() / np.log(len(p)))   # 1 = uniform

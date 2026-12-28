@@ -1,109 +1,41 @@
-
-import networkx as nx
+import heapq
+import numpy as np
 
 
 class Thief:
+    def __init__(self, museum, beta=2.0):
+        self.museum, self.beta = museum, float(beta)
 
-    def __init__(self, environment, beta=2.0):
+    def room_costs(self, last_seen, t):
+        """Cost of ENTERING each room: 1 + beta * 2^-(n-1), where n is the number
+        of rounds since the camera last selected it (n=1: the previous round).
+        last_seen[s] = -inf for never-selected rooms, so their cost is 1."""
+        n = t - last_seen
+        return 1.0 + self.beta * np.power(2.0, -(n - 1.0))
 
-        self.environment = environment
-        self.beta = beta
+    def distances_to(self, target, costs): # simplify using networkx?
+        """Dijkstra run backwards from the target: d[s] = cheapest cost s -> target.""" 
+        d = [float("inf")] * self.museum.n_rooms
+        d[target] = 0.0
+        heap = [(0.0, target)]
+        while heap:
+            dist, v = heapq.heappop(heap)
+            if dist > d[v]:
+                continue
+            through_v = dist + costs[v]          # any neighbour u pays to enter v
+            for u in self.museum.neighbors[v]:
+                if through_v < d[u]:
+                    d[u] = through_v
+                    heapq.heappush(heap, (through_v, u))
+        return d
 
-        self.position = None
-        self.start_room = None
-        self.target_room = None
-
-        self.painting_stolen = False
-        self.escaped = False
-
-    def reset(self):
-
-        env = self.environment
-
-        self.position = env.start_room
-        self.start_room = env.start_room
-        self.target_room = env.target_room
-
-        self.painting_stolen = False
-        self.escaped = False
-
-    def calculate_movement_cost(self, room):
-
-        env = self.environment
-
-        last_time = env.last_monitored[room]
-
-        n = max(1, env.current_round - last_time)
-
-        cost = 1 + self.beta * (
-            2 ** (-(n - 1))
-        )
-
-        return cost
-
-    def calculate_shortest_path(self):
-
-        graph = self.environment.graph
-
-        weighted_graph = nx.DiGraph()
-
-        weighted_graph.add_nodes_from(graph.nodes)
-
-        for u, v in graph.edges:
-
-            weighted_graph.add_edge(
-                u,
-                v,
-                weight=self.calculate_movement_cost(v)
-            )
-
-            weighted_graph.add_edge(
-                v,
-                u,
-                weight=self.calculate_movement_cost(u)
-            )
-
-        path = nx.dijkstra_path(
-            weighted_graph,
-            source=self.position,
-            target=self.target_room,
-            weight="weight"
-        )
-
-        return path
-
-    def update_target(self):
-
-        if not self.painting_stolen:
-
-            self.painting_stolen = True
-
-            self.target_room = self.start_room
-
-            # print("Painting stolen! Returning to entrance.")
-
-        else:
-
-            self.escaped = True
-
-            # print("Thief escaped successfully!")
-
-    def move(self):
-
-        if self.escaped:
-            return
-
-        if self.position == self.target_room:
-            self.update_target()
-
-            if self.escaped:
-                return
-
-        path = self.calculate_shortest_path()
-
-        if len(path) > 1:
-
-            self.position = path[1]
-
-        if self.position == self.target_room:
-            self.update_target()
+    def next_room(self, position, target, last_seen, t, rng):
+        """First step of a cheapest path; ties are broken uniformly at random so
+        that the thief has no hidden directional bias."""
+        costs = self.room_costs(last_seen, t).tolist()
+        d = self.distances_to(target, costs)
+        options = self.museum.neighbors[position]
+        totals = [costs[v] + d[v] for v in options]
+        best = min(totals)
+        ties = [v for v, c in zip(options, totals) if c <= best + 1e-9]
+        return ties[rng.integers(len(ties))]

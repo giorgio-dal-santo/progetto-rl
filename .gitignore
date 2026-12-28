@@ -20,3 +20,5 @@ venv/
 *.png
 *.jpg
 *.pdf
+
+.results/

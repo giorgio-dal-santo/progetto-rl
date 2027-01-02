@@ -38,3 +38,32 @@ Modelling choices:
 - Start and target are drawn uniformly (distinct) each episode.
 - After the thief escapes, the environment continues running until the theft is discovered; however, training stops at the point of escape, because later actions cannot change the reward.
 - Reward +1 / -1; undiscounted return; truncation (reward 0) after 500 rounds.
+
+## Running the three studies
+
+From the repository root:
+
+```bash
+pip install -r requirements.txt
+python src/experiments.py --seeds 5 --episodes 40000
+```
+
+Run individual studies with:
+
+```bash
+PYTHONPATH=src python -m studies.topology
+PYTHONPATH=src python -m studies.temperature
+PYTHONPATH=src python -m studies.prudence
+```
+
+- Topology: compare layouts at tau=1 and beta=2.
+- Temperature: vary tau across layouts at beta=2.
+- Prudence: vary beta across layouts at tau=1.
+
+Shared training, caching and plotting helpers live in `src/studies/common.py`;
+CLI reporting is in `src/studies/runner.py`. Results and cached runs are
+written under `src/results/`. Remove or move the cache when changing the
+environment or training algorithm to avoid reusing old runs.
+
+Environment checks live in `tests/test_env.py` and can be run with
+`python -m pytest tests` (install pytest separately).

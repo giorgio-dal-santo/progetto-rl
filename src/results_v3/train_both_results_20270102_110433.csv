@@ -1,0 +1,9 @@
+topology,agent,catch_rate,ci_halfwidth,mean_rounds
+open,State-independent,0.2826,0.012480668100578591,5.6056
+open,State-dependent,0.2866,0.012533596661006768,5.5872
+two_wings,State-independent,0.5768,0.013694826185213158,3.762
+two_wings,State-dependent,0.5786,0.01368697737898328,3.8384
+vault,State-independent,0.6066,0.013540648048775214,4.9604
+vault,State-dependent,0.522,0.013845870616180117,6.0072
+corridor,State-independent,0.5538,0.013778829553311122,8.406
+corridor,State-dependent,0.5676,0.013732041435882721,8.469

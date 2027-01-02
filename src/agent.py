@@ -1,62 +1,133 @@
+
 import numpy as np
 
 
-def softmax(theta, tau):
-    z = theta / tau
-    p = np.exp(z - z.max())
-    return p / p.sum()
-
+# ============================================================
+# 1. ORIGINAL AGENT: STATE-INDEPENDENT SOFTMAX GUARD
+# ============================================================
 
 class SoftmaxGuard:
-    def __init__(self, n_actions, tau=1.0, lr=0.2, seed=0):
-        self.theta = np.zeros(n_actions)         # uniform initial policy
-        self.tau, self.lr = tau, lr
-        self.baseline = 0.0
+    """
+    Original guard policy.
+
+    The guard uses one global Softmax distribution to choose
+    which room to monitor, regardless of whether an alert exists.
+    """
+
+    def __init__(
+        self,
+        n_rooms,
+        tau=0.7,
+        lr=0.2,
+        seed=None,
+        baseline_lr=0.05
+    ):
+        self.n_rooms = n_rooms
+        self.tau = tau
+        self.lr = lr
         self.rng = np.random.default_rng(seed)
 
-    def probs(self):
-        return softmax(self.theta, self.tau)
+        self.theta = np.zeros(n_rooms)
 
-    def act(self, p=None):
-        cdf = np.cumsum(self.probs() if p is None else p)
-        return int(min(np.searchsorted(cdf, self.rng.random() * cdf[-1], "right"),
-                       len(cdf) - 1))
+        self.baseline = 0.0
+        self.baseline_lr = baseline_lr
+
+    def probabilities(self):
+        logits = self.theta / self.tau
+        logits -= np.max(logits)
+
+        exp_logits = np.exp(logits)
+        return exp_logits / np.sum(exp_logits)
+
+    def act(self):
+        p = self.probabilities()
+        return int(self.rng.choice(self.n_rooms, p=p))
 
     def update(self, batch):
-        """batch: list of (actions, return).
-        grad log pi(a) = (onehot(a) - pi) / tau
-        grad J ~ mean_episodes[(G - b) * sum_t grad log pi(a_t)]"""
-        p = self.probs()
-        grad = np.zeros_like(self.theta)
-        for actions, G in batch:
-            counts = np.bincount(actions, minlength=len(p))
-            grad += (G - self.baseline) * (counts - len(actions) * p) / self.tau
-        self.theta += self.lr * grad / len(batch)
-        # Baseline updated AFTER the gradient, so it is independent of this batch.
-        self.baseline += 0.05 * (np.mean([G for _, G in batch]) - self.baseline)
+        """
+        REINFORCE update.
 
+        Each episode in batch contains:
+            actions: camera-room choices
+            G: total episode return
+        """
+
+        grad = np.zeros(self.n_rooms)
+
+        for episode in batch:
+            actions = episode["actions"]
+            G = episode["G"]
+
+            advantage = G - self.baseline
+
+            counts = np.bincount(
+                actions,
+                minlength=self.n_rooms
+            )
+
+            p = self.probabilities()
+            grad += advantage * (
+                counts - len(actions) * p
+            ) / self.tau
+
+        if batch:
+            grad /= len(batch)
+            self.theta += self.lr * grad
+
+            mean_return = np.mean([
+                episode["G"] for episode in batch
+            ])
+
+            self.baseline += self.baseline_lr * (
+                mean_return - self.baseline
+            )
+
+
+# ============================================================
+# 2. NEW AGENT: STATE-DEPENDENT SOFTMAX GUARD
+# ============================================================
 
 class StateDependentSoftmaxGuard:
     """
     State-dependent guard policy.
 
-    State 0: no alert
-    State r+1: theft detected in room r
+    Alert states:
+        None  : no alert
+        r     : theft detected in room r
+
+    The guard learns a separate camera-selection distribution
+    for each possible alert state.
     """
 
-    def __init__(self, n_rooms, tau=1.0, lr=0.2, seed=None):
+    def __init__(
+        self,
+        n_rooms,
+        tau=0.7,
+        lr=0.2,
+        seed=None,
+        baseline_lr=0.05
+    ):
         self.n_rooms = n_rooms
         self.n_states = n_rooms + 1
+
         self.tau = tau
         self.lr = lr
         self.rng = np.random.default_rng(seed)
 
-        self.theta = np.zeros((self.n_states, n_rooms))
+        # Row 0: no alert.
+        # Row r+1: alert in room r.
+        self.theta = np.zeros(
+            (self.n_states, self.n_rooms)
+        )
+
         self.baseline = 0.0
-        self.baseline_lr = 0.05
+        self.baseline_lr = baseline_lr
 
     def state_index(self, alert_room):
-        return 0 if alert_room is None else int(alert_room) + 1
+        if alert_room is None:
+            return 0
+
+        return int(alert_room) + 1
 
     def probabilities(self, alert_room):
         s = self.state_index(alert_room)
@@ -65,13 +136,25 @@ class StateDependentSoftmaxGuard:
         logits -= np.max(logits)
 
         exp_logits = np.exp(logits)
-        return exp_logits / exp_logits.sum()
+        return exp_logits / np.sum(exp_logits)
 
     def act(self, alert_room):
         p = self.probabilities(alert_room)
-        return int(self.rng.choice(self.n_rooms, p=p))
+
+        return int(
+            self.rng.choice(self.n_rooms, p=p)
+        )
 
     def update(self, batch):
+        """
+        REINFORCE update separately for each alert state.
+
+        Each episode contains:
+            states: alert state before each camera decision
+            actions: camera-room choices
+            G: total episode return
+        """
+
         grad = np.zeros_like(self.theta)
 
         for episode in batch:
@@ -81,12 +164,14 @@ class StateDependentSoftmaxGuard:
 
             advantage = G - self.baseline
 
+            # Update only the states visited in this episode.
             for alert_room in set(states):
                 s = self.state_index(alert_room)
 
                 state_actions = [
-                    a for st, a in zip(states, actions)
-                    if st == alert_room
+                    action
+                    for state, action in zip(states, actions)
+                    if state == alert_room
                 ]
 
                 counts = np.bincount(
@@ -98,56 +183,199 @@ class StateDependentSoftmaxGuard:
                 p = self.probabilities(alert_room)
 
                 grad[s] += (
-                    advantage * (counts - n * p) / self.tau
+                    advantage * (counts - n * p)
+                    / self.tau
                 )
 
         if batch:
             grad /= len(batch)
             self.theta += self.lr * grad
 
-            mean_return = np.mean([ep["G"] for ep in batch])
+            mean_return = np.mean([
+                episode["G"] for episode in batch
+            ])
+
             self.baseline += self.baseline_lr * (
                 mean_return - self.baseline
             )
 
 
-def run_episode(env, agent, p, seed=None):
-    """Play until the outcome is decided. Camera choices made after the escape
-    cannot change the reward, so they are not simulated or learned from."""
+# ============================================================
+# 3. SHARED EPISODE RUNNER
+# ============================================================
+
+def run_episode(env, guard, seed=None):
+    """
+    Runs one episode with either guard implementation.
+
+    The state-dependent guard observes env.alert_room before
+    choosing the camera room.
+
+    Returns:
+        episode: training information
+        outcome: environment outcome
+        rounds: number of rounds played
+    """
+
     env.reset(seed=seed)
+
     actions = []
+    states = []
+
+    total_return = 0.0
+    rounds = 0
+
+    is_state_dependent = isinstance(
+        guard, StateDependentSoftmaxGuard
+    )
+
     while True:
-        a = agent.act(p)
-        _, reward, terminated, truncated, info = env.step(a)
-        actions.append(a)
-        if info["outcome"] is not None or terminated or truncated:
-            return actions, reward
+
+        if is_state_dependent:
+            if not hasattr(env, "alert_room"):
+                raise AttributeError(
+                    "The environment must define env.alert_room "
+                    "for the state-dependent guard."
+                )
+
+            alert_room = env.alert_room
+
+            camera_room = guard.act(alert_room)
+            states.append(alert_room)
+
+        else:
+            camera_room = guard.act()
+
+        actions.append(camera_room)
+
+        _, reward, terminated, truncated, info = env.step(
+            camera_room
+        )
+
+        total_return += reward
+        rounds += 1
+
+        if (
+            terminated
+            or truncated
+            or info.get("outcome") is not None
+        ):
+            break
+
+    episode = {
+        "actions": actions,
+        "G": total_return
+    }
+
+    if is_state_dependent:
+        episode["states"] = states
+
+    return episode, info.get("outcome"), rounds
 
 
-def train(env, agent, episodes=40_000, batch_size=32, seed=0):
-    env.reset(seed=seed)
-    history = []
-    for _ in range(episodes // batch_size):
-        p = agent.probs()
-        batch = [run_episode(env, agent, p) for _ in range(batch_size)]
-        agent.update(batch)
-        history.append(np.mean([G > 0 for _, G in batch]))
-    return np.array(history)
+# ============================================================
+# 4. SHARED TRAINING FUNCTION
+# ============================================================
+
+def train(
+    env,
+    guard,
+    episodes=80_000,
+    batch_size=32,
+    seed=0
+):
+    """
+    Trains either guard implementation.
+
+    Returns:
+        outcomes: outcome of each training episode
+        returns: total return of each episode
+    """
+
+    rng = np.random.default_rng(seed)
+
+    batch = []
+    outcomes = []
+    returns = []
+
+    for ep in range(episodes):
+
+        episode_seed = int(
+            rng.integers(0, 2**31 - 1)
+        )
+
+        episode, outcome, rounds = run_episode(
+            env,
+            guard,
+            seed=episode_seed
+        )
+
+        batch.append(episode)
+        outcomes.append(outcome)
+        returns.append(episode["G"])
+
+        if len(batch) == batch_size:
+            guard.update(batch)
+            batch = []
+
+    # Update using the remaining episodes.
+    if batch:
+        guard.update(batch)
+
+    return outcomes, returns
 
 
-def evaluate(env, p, episodes=5000, seed=12345):
-    """Frozen policy, fresh episodes. Returns catch rate, 95% CI half-width,
-    and mean rounds until the outcome. Same seed => same start/target pairs."""
-    agent = SoftmaxGuard(len(p), seed=seed)
-    wins, lengths = 0, 0
-    for i in range(episodes):
-        actions, G = run_episode(env, agent, p, seed=seed + i)
-        wins += G > 0
-        lengths += len(actions)
-    rate = wins / episodes
-    return rate, 1.96 * np.sqrt(rate * (1 - rate) / episodes), lengths / episodes
+# ============================================================
+# 5. EVALUATION FUNCTION
+# ============================================================
 
+def evaluate(
+    env,
+    guard,
+    episodes=5_000,
+    seed=12345
+):
+    """
+    Evaluates a trained guard without updating its parameters.
 
+    Returns:
+        catch_rate
+        confidence_interval_half_width
+        mean_rounds
+    """
+
+    rng = np.random.default_rng(seed)
+
+    catches = []
+    rounds_list = []
+
+    for ep in range(episodes):
+
+        episode_seed = int(
+            rng.integers(0, 2**31 - 1)
+        )
+
+        episode, outcome, rounds = run_episode(
+            env,
+            guard,
+            seed=episode_seed
+        )
+
+        # Positive return means the thief was caught.
+        catches.append(episode["G"] > 0)
+        rounds_list.append(rounds)
+
+    catch_rate = float(np.mean(catches))
+
+    ci = 1.96 * np.sqrt(
+        catch_rate * (1.0 - catch_rate) / episodes
+    )
+
+    mean_rounds = float(np.mean(rounds_list))
+
+    return catch_rate, ci, mean_rounds
+
+# other utilities
 def entropy(p):
     q = p[p > 0]
     return float(-(q * np.log(q)).sum() / np.log(len(p)))   # 1 = uniform
